@@ -654,6 +654,11 @@ Optimizer::PassToken CreateLegalizeMultidimArrayPass();
 // This pass will look for instructions where the same value is computed on all
 // paths leading to the instruction.  Those instructions are deleted.
 Optimizer::PassToken CreateRedundancyEliminationPass();
+Optimizer::PassToken CreateLocalImageRedundancyEliminationPass();
+Optimizer::PassToken CreateRegisterPressureSchedulingPass();
+Optimizer::PassToken CreateRegisterPressureSchedulePass();
+Optimizer::PassToken CreateShaderCleanupPass();
+Optimizer::PassToken CreateLoopRerollPass();
 
 // Create scalar replacement pass.
 // This pass replaces composite function scope variables with variables for each

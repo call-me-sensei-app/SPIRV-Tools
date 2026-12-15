@@ -224,7 +224,13 @@ Optimizer& Optimizer::RegisterPerformancePasses(bool preserve_interface) {
       .RegisterPass(CreateRedundancyEliminationPass())
       .RegisterPass(CreateDeadBranchElimPass())
       .RegisterPass(CreateBlockMergePass())
-      .RegisterPass(CreateSimplificationPass());
+      .RegisterPass(CreateSimplificationPass())
+      .RegisterPass(CreateLocalImageRedundancyEliminationPass())
+      .RegisterPass(CreateShaderCleanupPass())
+      .RegisterPass(CreateLoopRerollPass())
+      .RegisterPass(PassToken(MakeUnique<opt::LateShaderPass>()))
+      .RegisterPass(CreateRegisterPressureSchedulePass())
+      .RegisterPass(CreateRegisterPressureSchedulingPass());
 }
 
 Optimizer& Optimizer::RegisterPerformancePasses() {
@@ -471,6 +477,16 @@ bool Optimizer::RegisterPassFromFlag(const std::string& flag,
     RegisterPass(CreateRelaxFloatOpsPass());
   } else if (pass_name == "simplify-instructions") {
     RegisterPass(CreateSimplificationPass());
+  } else if (pass_name == "late-shader") {
+    RegisterPass(PassToken(MakeUnique<opt::LateShaderPass>()));
+  } else if (pass_name == "local-image-redundancy-elimination") {
+    RegisterPass(CreateLocalImageRedundancyEliminationPass());
+  } else if (pass_name == "register-pressure-scheduling") {
+    RegisterPass(CreateRegisterPressureSchedulingPass());
+  } else if (pass_name == "shader-cleanup") {
+    RegisterPass(CreateShaderCleanupPass());
+  } else if (pass_name == "loop-reroll") {
+    RegisterPass(CreateLoopRerollPass());
   } else if (pass_name == "ssa-rewrite") {
     RegisterPass(CreateSSARewritePass());
   } else if (pass_name == "copy-propagate-arrays") {
@@ -1268,6 +1284,33 @@ Optimizer::PassToken CreateResolveBindingConflictsPass() {
 Optimizer::PassToken CreateCanonicalizeIdsPass() {
   return MakeUnique<Optimizer::PassToken::Impl>(
       MakeUnique<opt::CanonicalizeIdsPass>());
+}
+
+
+Optimizer::PassToken CreateLocalImageRedundancyEliminationPass() {
+  return MakeUnique<Optimizer::PassToken::Impl>(
+      MakeUnique<opt::LocalImageRedundancyEliminationPass>());
+}
+
+Optimizer::PassToken CreateRegisterPressureSchedulingPass() {
+  return MakeUnique<Optimizer::PassToken::Impl>(
+      MakeUnique<opt::RegisterPressureSchedulingPass>());
+}
+
+Optimizer::PassToken CreateShaderCleanupPass() {
+  return MakeUnique<Optimizer::PassToken::Impl>(
+      MakeUnique<opt::ShaderCleanupPass>());
+}
+
+Optimizer::PassToken CreateLoopRerollPass() {
+  return MakeUnique<Optimizer::PassToken::Impl>(
+      MakeUnique<opt::LoopRerollPass>());
+}
+
+
+Optimizer::PassToken CreateRegisterPressureSchedulePass() {
+  return MakeUnique<Optimizer::PassToken::Impl>(
+      MakeUnique<opt::RegisterPressureSchedulePass>());
 }
 
 }  // namespace spvtools

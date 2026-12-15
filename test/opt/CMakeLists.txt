@@ -106,6 +106,9 @@ add_spvtools_unittest(TARGET opt
        scalar_replacement_test.cpp
        set_spec_const_default_value_test.cpp
        simplification_test.cpp
+  late_shader_pass_test.cpp
+  local_image_redundancy_elimination_test.cpp
+  register_pressure_scheduling_pass_test.cpp
        split_combined_image_sampler_pass_test.cpp
        spread_volatile_semantics_test.cpp
        strength_reduction_test.cpp

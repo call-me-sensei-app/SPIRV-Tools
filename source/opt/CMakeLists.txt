@@ -122,6 +122,12 @@ set(SPIRV_TOOLS_OPT_SOURCES
   scalar_replacement_pass.h
   set_spec_constant_default_value_pass.h
   simplification_pass.h
+  late_shader_pass.h
+  local_image_redundancy_elimination.h
+  loop_reroll_pass.h
+  register_pressure_scheduling_pass.h
+  register_pressure_schedule_pass.h
+  shader_cleanup_pass.h
   split_combined_image_sampler_pass.h
   spread_volatile_semantics.h
   ssa_rewrite_pass.h
@@ -246,6 +252,12 @@ set(SPIRV_TOOLS_OPT_SOURCES
   scalar_replacement_pass.cpp
   set_spec_constant_default_value_pass.cpp
   simplification_pass.cpp
+  late_shader_pass.cpp
+  local_image_redundancy_elimination.cpp
+  loop_reroll_pass.cpp
+  register_pressure_scheduling_pass.cpp
+  register_pressure_schedule_pass.cpp
+  shader_cleanup_pass.cpp
   split_combined_image_sampler_pass.cpp
   spread_volatile_semantics.cpp
   ssa_rewrite_pass.cpp
