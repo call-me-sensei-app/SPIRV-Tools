@@ -14,20 +14,141 @@
 
 #include "source/opt/def_use_manager.h"
 
+#include <algorithm>
+
 namespace spvtools {
 namespace opt {
 namespace analysis {
 
+DefUseManager::IdInfo* DefUseManager::GetOrCreateIdInfo(uint32_t id) {
+  const size_t page = id >> kPageBits;
+  if (page >= id_info_pages_.size()) id_info_pages_.resize(page + 1);
+  if (!id_info_pages_[page]) id_info_pages_[page].reset(new IdInfo[kPageSize]);
+  return &id_info_pages_[page][id & (kPageSize - 1)];
+}
+
+size_t DefUseManager::FindNextUserIndex(const Instruction* def,
+                                        uint32_t user_unique_id) const {
+  const std::vector<Instruction*>* users = UsersOf(def);
+  if (users == nullptr) return 0;
+  return std::upper_bound(users->begin(), users->end(), user_unique_id,
+                          [](uint32_t unique_id, const Instruction* user) {
+                            return unique_id < user->unique_id_or_zero();
+                          }) -
+         users->begin();
+}
+
+void DefUseManager::AddUser(uint32_t id, const Instruction* def,
+                            Instruction* user) {
+  IdInfo* info = GetOrCreateIdInfo(id);
+  if (info->users_def_unique_id != def->unique_id_or_zero()) {
+    info->users.clear();
+    info->users_def_unique_id = def->unique_id_or_zero();
+  }
+  std::vector<Instruction*>& users = info->users;
+  // Instructions are mostly analyzed in the order they were created.
+  if (users.empty() || users.back()->unique_id_or_zero() < user->unique_id_or_zero()) {
+    users.push_back(user);
+    return;
+  }
+  auto pos = std::lower_bound(users.begin(), users.end(), user->unique_id_or_zero(),
+                              [](const Instruction* lhs, uint32_t unique_id) {
+                                return lhs->unique_id_or_zero() < unique_id;
+                              });
+  if (pos != users.end() && (*pos)->unique_id_or_zero() == user->unique_id_or_zero()) return;
+  users.insert(pos, user);
+}
+
+void DefUseManager::RemoveUser(uint32_t id, const Instruction* def,
+                               const Instruction* user) {
+  IdInfo* info = FindIdInfo(id);
+  if (info == nullptr || info->users_def_unique_id != def->unique_id_or_zero()) return;
+  std::vector<Instruction*>& users = info->users;
+  auto pos = std::lower_bound(users.begin(), users.end(), user->unique_id_or_zero(),
+                              [](const Instruction* lhs, uint32_t unique_id) {
+                                return lhs->unique_id_or_zero() < unique_id;
+                              });
+  if (pos != users.end() && (*pos)->unique_id_or_zero() == user->unique_id_or_zero()) {
+    users.erase(pos);
+  }
+}
+
+const DefUseManager::UseRecord* DefUseManager::FindUseRecord(
+    const Instruction* inst) const {
+  if (inst == nullptr) return nullptr;
+  const uint32_t unique_id = inst->unique_id_or_zero();
+  if (unique_id < unique_id_to_use_record_.size()) {
+    const uint32_t entry = unique_id_to_use_record_[unique_id];
+    if (entry != 0 && use_records_[entry - 1].inst == inst) {
+      return &use_records_[entry - 1];
+    }
+  }
+  if (!aliased_use_records_.empty()) {
+    auto iter = aliased_use_records_.find(inst);
+    if (iter != aliased_use_records_.end()) return &iter->second;
+  }
+  return nullptr;
+}
+
+DefUseManager::UseRecord* DefUseManager::FindUseRecord(
+    const Instruction* inst) {
+  return const_cast<UseRecord*>(
+      static_cast<const DefUseManager*>(this)->FindUseRecord(inst));
+}
+
+DefUseManager::UseRecord* DefUseManager::FindOrCreateUseRecord(
+    const Instruction* inst) {
+  if (UseRecord* record = FindUseRecord(inst)) return record;
+
+  const uint32_t unique_id = inst->unique_id_or_zero();
+  if (unique_id >= unique_id_to_use_record_.size()) {
+    unique_id_to_use_record_.resize(
+        std::max<size_t>(unique_id + 1, unique_id_to_use_record_.size() * 2));
+  }
+  if (unique_id_to_use_record_[unique_id] != 0) {
+    // Another instruction with the same unique id is already recorded.
+    UseRecord* record = &aliased_use_records_[inst];
+    record->inst = inst;
+    return record;
+  }
+
+  uint32_t index;
+  if (!free_use_records_.empty()) {
+    index = free_use_records_.back();
+    free_use_records_.pop_back();
+  } else {
+    index = static_cast<uint32_t>(use_records_.size());
+    use_records_.emplace_back();
+  }
+  unique_id_to_use_record_[unique_id] = index + 1;
+  use_records_[index].inst = inst;
+  return &use_records_[index];
+}
+
+void DefUseManager::RemoveUseRecord(const Instruction* inst) {
+  const uint32_t unique_id = inst->unique_id_or_zero();
+  if (unique_id < unique_id_to_use_record_.size()) {
+    const uint32_t entry = unique_id_to_use_record_[unique_id];
+    if (entry != 0 && use_records_[entry - 1].inst == inst) {
+      use_records_[entry - 1].inst = nullptr;
+      use_records_[entry - 1].used_ids.clear();
+      free_use_records_.push_back(entry - 1);
+      unique_id_to_use_record_[unique_id] = 0;
+      return;
+    }
+  }
+  if (!aliased_use_records_.empty()) aliased_use_records_.erase(inst);
+}
+
 void DefUseManager::AnalyzeInstDef(Instruction* inst) {
   const uint32_t def_id = inst->result_id();
   if (def_id != 0) {
-    auto iter = id_to_def_.find(def_id);
-    if (iter != id_to_def_.end()) {
+    if (Instruction* old_def = GetDef(def_id)) {
       // Clear the original instruction that defining the same result id of the
       // new instruction.
-      ClearInst(iter->second);
+      ClearInst(old_def);
     }
-    id_to_def_[def_id] = inst;
+    GetOrCreateIdInfo(def_id)->def = inst;
   } else {
     ClearInst(inst);
   }
@@ -37,11 +158,12 @@ void DefUseManager::AnalyzeInstUse(Instruction* inst) {
   // Create entry for the given instruction. Note that the instruction may
   // not have any in-operands. In such cases, we still need a entry for those
   // instructions so this manager knows it has seen the instruction later.
-  auto* used_ids = &inst_to_used_ids_[inst];
-  if (used_ids->size()) {
+  UseRecord* record = FindOrCreateUseRecord(inst);
+  if (!record->used_ids.empty()) {
     EraseUseRecordsOfOperandIds(inst);
-    used_ids = &inst_to_used_ids_[inst];
+    record = FindOrCreateUseRecord(inst);
   }
+  std::vector<uint32_t>* used_ids = &record->used_ids;
   used_ids->clear();  // It might have existed before.
 
   for (uint32_t i = 0; i < inst->NumOperands(); ++i) {
@@ -54,7 +176,7 @@ void DefUseManager::AnalyzeInstUse(Instruction* inst) {
         uint32_t use_id = inst->GetSingleWordOperand(i);
         Instruction* def = GetDef(use_id);
         assert(def && "Definition is not registered.");
-        id_to_users_.insert(UserEntry{def, inst});
+        if (def != nullptr) AddUser(use_id, def, inst);
         used_ids->push_back(use_id);
       } break;
       default:
@@ -74,115 +196,24 @@ void DefUseManager::AnalyzeInstDefUse(Instruction* inst) {
 void DefUseManager::UpdateDefUse(Instruction* inst) {
   const uint32_t def_id = inst->result_id();
   if (def_id != 0) {
-    auto iter = id_to_def_.find(def_id);
-    if (iter == id_to_def_.end()) {
+    if (GetDef(def_id) == nullptr) {
       AnalyzeInstDef(inst);
     }
   }
   AnalyzeInstUse(inst);
 }
 
-Instruction* DefUseManager::GetDef(uint32_t id) {
-  auto iter = id_to_def_.find(id);
-  if (iter == id_to_def_.end()) return nullptr;
-  return iter->second;
-}
-
-const Instruction* DefUseManager::GetDef(uint32_t id) const {
-  const auto iter = id_to_def_.find(id);
-  if (iter == id_to_def_.end()) return nullptr;
-  return iter->second;
-}
-
-DefUseManager::IdToUsersMap::const_iterator DefUseManager::UsersBegin(
-    const Instruction* def) const {
-  return id_to_users_.lower_bound(
-      UserEntry{const_cast<Instruction*>(def), nullptr});
-}
-
-bool DefUseManager::UsersNotEnd(const IdToUsersMap::const_iterator& iter,
-                                const IdToUsersMap::const_iterator& cached_end,
-                                const Instruction* inst) const {
-  return (iter != cached_end && iter->def == inst);
-}
-
-bool DefUseManager::UsersNotEnd(const IdToUsersMap::const_iterator& iter,
-                                const Instruction* inst) const {
-  return UsersNotEnd(iter, id_to_users_.end(), inst);
-}
-
-bool DefUseManager::WhileEachUser(
-    const Instruction* def, const std::function<bool(Instruction*)>& f) const {
-  // Ensure that |def| has been registered.
-  assert(def && (!def->HasResultId() || def == GetDef(def->result_id())) &&
-         "Definition is not registered.");
-  if (!def->HasResultId()) return true;
-
-  auto end = id_to_users_.end();
-  for (auto iter = UsersBegin(def); UsersNotEnd(iter, end, def); ++iter) {
-    if (!f(iter->user)) return false;
-  }
-  return true;
-}
-
-bool DefUseManager::WhileEachUser(
-    uint32_t id, const std::function<bool(Instruction*)>& f) const {
-  return WhileEachUser(GetDef(id), f);
-}
-
-void DefUseManager::ForEachUser(
-    const Instruction* def, const std::function<void(Instruction*)>& f) const {
-  WhileEachUser(def, [&f](Instruction* user) {
-    f(user);
-    return true;
-  });
-}
-
-void DefUseManager::ForEachUser(
-    uint32_t id, const std::function<void(Instruction*)>& f) const {
-  ForEachUser(GetDef(id), f);
-}
-
-bool DefUseManager::WhileEachUse(
-    const Instruction* def,
-    const std::function<bool(Instruction*, uint32_t)>& f) const {
-  // Ensure that |def| has been registered.
-  assert(def && (!def->HasResultId() || def == GetDef(def->result_id())) &&
-         "Definition is not registered.");
-  if (!def->HasResultId()) return true;
-
-  auto end = id_to_users_.end();
-  for (auto iter = UsersBegin(def); UsersNotEnd(iter, end, def); ++iter) {
-    Instruction* user = iter->user;
-    for (uint32_t idx = 0; idx != user->NumOperands(); ++idx) {
-      const Operand& op = user->GetOperand(idx);
-      if (op.type != SPV_OPERAND_TYPE_RESULT_ID && spvIsIdType(op.type)) {
-        if (def->result_id() == op.words[0]) {
-          if (!f(user, idx)) return false;
-        }
+const DefUseManager::IdToDefMap& DefUseManager::id_to_defs() const {
+  id_to_def_map_.clear();
+  for (size_t page = 0; page < id_info_pages_.size(); ++page) {
+    if (!id_info_pages_[page]) continue;
+    for (uint32_t i = 0; i < kPageSize; ++i) {
+      if (Instruction* def = id_info_pages_[page][i].def) {
+        id_to_def_map_[static_cast<uint32_t>(page << kPageBits) + i] = def;
       }
     }
   }
-  return true;
-}
-
-bool DefUseManager::WhileEachUse(
-    uint32_t id, const std::function<bool(Instruction*, uint32_t)>& f) const {
-  return WhileEachUse(GetDef(id), f);
-}
-
-void DefUseManager::ForEachUse(
-    const Instruction* def,
-    const std::function<void(Instruction*, uint32_t)>& f) const {
-  WhileEachUse(def, [&f](Instruction* user, uint32_t index) {
-    f(user, index);
-    return true;
-  });
-}
-
-void DefUseManager::ForEachUse(
-    uint32_t id, const std::function<void(Instruction*, uint32_t)>& f) const {
-  ForEachUse(GetDef(id), f);
+  return id_to_def_map_;
 }
 
 uint32_t DefUseManager::NumUsers(const Instruction* def) const {
@@ -221,27 +252,35 @@ std::vector<Instruction*> DefUseManager::GetAnnotations(uint32_t id) const {
 void DefUseManager::AnalyzeDefUse(Module* module) {
   if (!module) return;
   // Analyze all the defs before any uses to catch forward references.
+  size_t num_insts = 0;
+  uint32_t max_unique_id = 0;
   module->ForEachInst(
-      std::bind(&DefUseManager::AnalyzeInstDef, this, std::placeholders::_1),
+      [this, &num_insts, &max_unique_id](Instruction* inst) {
+        AnalyzeInstDef(inst);
+        ++num_insts;
+        max_unique_id = std::max(max_unique_id, inst->unique_id_or_zero());
+      },
       true);
-  module->ForEachInst(
-      std::bind(&DefUseManager::AnalyzeInstUse, this, std::placeholders::_1),
-      true);
+  use_records_.reserve(num_insts);
+  if (unique_id_to_use_record_.size() <= max_unique_id) {
+    unique_id_to_use_record_.resize(size_t{max_unique_id} + 1);
+  }
+  module->ForEachInst([this](Instruction* inst) { AnalyzeInstUse(inst); },
+                      true);
 }
 
 void DefUseManager::ClearInst(Instruction* inst) {
-  auto iter = inst_to_used_ids_.find(inst);
-  if (iter != inst_to_used_ids_.end()) {
+  if (FindUseRecord(inst) != nullptr) {
     EraseUseRecordsOfOperandIds(inst);
-    if (inst->result_id() != 0) {
-      // Remove all uses of this inst.
-      auto users_begin = UsersBegin(inst);
-      auto end = id_to_users_.end();
-      auto new_end = users_begin;
-      for (; UsersNotEnd(new_end, end, inst); ++new_end) {
+    const uint32_t result_id = inst->result_id();
+    if (result_id != 0) {
+      if (IdInfo* info = FindIdInfo(result_id)) {
+        // Remove all uses of this inst.
+        if (info->users_def_unique_id == inst->unique_id_or_zero()) {
+          info->users.clear();
+        }
+        info->def = nullptr;
       }
-      id_to_users_.erase(users_begin, new_end);
-      id_to_def_.erase(inst->result_id());
     }
   }
 }
@@ -249,13 +288,13 @@ void DefUseManager::ClearInst(Instruction* inst) {
 void DefUseManager::EraseUseRecordsOfOperandIds(const Instruction* inst) {
   // Go through all ids used by this instruction, remove this instruction's
   // uses of them.
-  auto iter = inst_to_used_ids_.find(inst);
-  if (iter != inst_to_used_ids_.end()) {
-    for (auto use_id : iter->second) {
-      id_to_users_.erase(
-          UserEntry{GetDef(use_id), const_cast<Instruction*>(inst)});
+  if (UseRecord* record = FindUseRecord(inst)) {
+    for (auto use_id : record->used_ids) {
+      if (const Instruction* def = GetDef(use_id)) {
+        RemoveUser(use_id, def, inst);
+      }
     }
-    inst_to_used_ids_.erase(iter);
+    RemoveUseRecord(inst);
   }
 }
 
@@ -263,47 +302,71 @@ bool CompareAndPrintDifferences(const DefUseManager& lhs,
                                 const DefUseManager& rhs) {
   bool same = true;
 
-  if (lhs.id_to_def_ != rhs.id_to_def_) {
-    for (auto p : lhs.id_to_def_) {
-      if (rhs.id_to_def_.find(p.first) == rhs.id_to_def_.end()) {
-        printf("Diff in id_to_def: missing value in rhs\n");
+  const std::vector<Instruction*> no_users;
+  const size_t num_pages =
+      std::max(lhs.id_info_pages_.size(), rhs.id_info_pages_.size());
+  for (size_t page = 0; page < num_pages; ++page) {
+    for (uint32_t i = 0; i < DefUseManager::kPageSize; ++i) {
+      const uint32_t id =
+          static_cast<uint32_t>(page << DefUseManager::kPageBits) + i;
+      const Instruction* lhs_def = lhs.GetDef(id);
+      const Instruction* rhs_def = rhs.GetDef(id);
+      if (lhs_def != rhs_def) {
+        if (rhs_def == nullptr) {
+          printf("Diff in id_to_def: missing value in rhs\n");
+        }
+        if (lhs_def == nullptr) {
+          printf("Diff in id_to_def: missing value in lhs\n");
+        }
+        same = false;
+        continue;
+      }
+      if (lhs_def == nullptr) continue;
+
+      const std::vector<Instruction*>* lhs_users = lhs.UsersOf(lhs_def);
+      const std::vector<Instruction*>* rhs_users = rhs.UsersOf(rhs_def);
+      if (lhs_users == nullptr) lhs_users = &no_users;
+      if (rhs_users == nullptr) rhs_users = &no_users;
+      if (*lhs_users != *rhs_users) {
+        for (const Instruction* user : *lhs_users) {
+          if (std::find(rhs_users->begin(), rhs_users->end(), user) ==
+              rhs_users->end()) {
+            printf("Diff in id_to_users: missing value in rhs\n");
+          }
+        }
+        for (const Instruction* user : *rhs_users) {
+          if (std::find(lhs_users->begin(), lhs_users->end(), user) ==
+              lhs_users->end()) {
+            printf("Diff in id_to_users: missing value in lhs\n");
+          }
+        }
+        same = false;
       }
     }
-    for (auto p : rhs.id_to_def_) {
-      if (lhs.id_to_def_.find(p.first) == lhs.id_to_def_.end()) {
-        printf("Diff in id_to_def: missing value in lhs\n");
-      }
-    }
-    same = false;
   }
 
-  if (lhs.id_to_users_ != rhs.id_to_users_) {
-    for (auto p : lhs.id_to_users_) {
-      if (rhs.id_to_users_.count(p) == 0) {
-        printf("Diff in id_to_users: missing value in rhs\n");
+  // Every instruction recorded on one side must be recorded on the other with
+  // the same ids.
+  auto compare_use_records = [&same](const DefUseManager& a,
+                                     const DefUseManager& b,
+                                     const char* missing_message) {
+    auto check = [&](const DefUseManager::UseRecord& record) {
+      if (record.inst == nullptr) return;
+      const DefUseManager::UseRecord* other = b.FindUseRecord(record.inst);
+      if (other == nullptr) {
+        printf("%s", missing_message);
+        same = false;
+      } else if (other->used_ids != record.used_ids) {
+        same = false;
       }
-    }
-    for (auto p : rhs.id_to_users_) {
-      if (lhs.id_to_users_.count(p) == 0) {
-        printf("Diff in id_to_users: missing value in lhs\n");
-      }
-    }
-    same = false;
-  }
-
-  if (lhs.inst_to_used_ids_ != rhs.inst_to_used_ids_) {
-    for (auto p : lhs.inst_to_used_ids_) {
-      if (rhs.inst_to_used_ids_.count(p.first) == 0) {
-        printf("Diff in inst_to_used_ids: missing value in rhs\n");
-      }
-    }
-    for (auto p : rhs.inst_to_used_ids_) {
-      if (lhs.inst_to_used_ids_.count(p.first) == 0) {
-        printf("Diff in inst_to_used_ids: missing value in lhs\n");
-      }
-    }
-    same = false;
-  }
+    };
+    for (const auto& record : a.use_records_) check(record);
+    for (const auto& entry : a.aliased_use_records_) check(entry.second);
+  };
+  compare_use_records(lhs, rhs,
+                      "Diff in inst_to_used_ids: missing value in rhs\n");
+  compare_use_records(rhs, lhs,
+                      "Diff in inst_to_used_ids: missing value in lhs\n");
 
   return same;
 }

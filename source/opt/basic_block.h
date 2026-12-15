@@ -23,6 +23,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -130,44 +131,51 @@ class BasicBlock {
   // Returns true if the basic block has at least one successor.
   inline bool hasSuccessor() const { return ctail()->IsBranch(); }
 
+  // The traversals below take any callable |f|. They are templates so that the
+  // call can be inlined into the traversal.
+
   // Runs the given function |f| on each instruction in this basic block, and
   // optionally on the debug line instructions that might precede them.
-  inline void ForEachInst(const std::function<void(Instruction*)>& f,
-                          bool run_on_debug_line_insts = false);
-  inline void ForEachInst(const std::function<void(const Instruction*)>& f,
-                          bool run_on_debug_line_insts = false) const;
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false) const;
 
   // Runs the given function |f| on each instruction in this basic block, and
   // optionally on the debug line instructions that might precede them. If |f|
   // returns false, iteration is terminated and this function returns false.
-  inline bool WhileEachInst(const std::function<bool(Instruction*)>& f,
-                            bool run_on_debug_line_insts = false);
-  inline bool WhileEachInst(const std::function<bool(const Instruction*)>& f,
-                            bool run_on_debug_line_insts = false) const;
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false) const;
 
   // Runs the given function |f| on each Phi instruction in this basic block,
   // and optionally on the debug line instructions that might precede them.
-  inline void ForEachPhiInst(const std::function<void(Instruction*)>& f,
-                             bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline void ForEachPhiInst(F&& f, bool run_on_debug_line_insts = false);
 
   // Runs the given function |f| on each Phi instruction in this basic block,
   // and optionally on the debug line instructions that might precede them. If
   // |f| returns false, iteration is terminated and this function return false.
-  inline bool WhileEachPhiInst(const std::function<bool(Instruction*)>& f,
-                               bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline bool WhileEachPhiInst(F&& f, bool run_on_debug_line_insts = false);
 
-  // Runs the given function |f| on each label id of each successor block
-  void ForEachSuccessorLabel(
-      const std::function<void(const uint32_t)>& f) const;
+  // Runs the given function |f| on each label id of each successor block.
+  // Callables that take a pointer to the label id select the non-const
+  // overload below instead.
+  template <typename F,
+            std::enable_if_t<std::is_invocable<F&, uint32_t>::value>* = nullptr>
+  inline void ForEachSuccessorLabel(F&& f) const;
 
   // Runs the given function |f| on each label id of each successor block.  If
   // |f| returns false, iteration is terminated and this function returns false.
-  bool WhileEachSuccessorLabel(
-      const std::function<bool(const uint32_t)>& f) const;
+  template <typename F>
+  inline bool WhileEachSuccessorLabel(F&& f) const;
 
-  // Runs the given function |f| on each label id of each successor block.
-  // Modifying the pointed value will change the branch taken by the basic
-  // block. It is the caller responsibility to update or invalidate the CFG.
+  // Runs the given function |f| on a pointer to each label id of each
+  // successor block. Modifying the pointed value will change the branch taken
+  // by the basic block. It is the caller responsibility to update or invalidate
+  // the CFG.
   void ForEachSuccessorLabel(const std::function<void(uint32_t*)>& f);
 
   // Returns true if |block| is a direct successor of |this|.
@@ -255,8 +263,8 @@ inline void BasicBlock::AddInstructions(BasicBlock* bp) {
   (void)bEnd.MoveBefore(&bp->insts_);
 }
 
-inline bool BasicBlock::WhileEachInst(
-    const std::function<bool(Instruction*)>& f, bool run_on_debug_line_insts) {
+template <typename F>
+inline bool BasicBlock::WhileEachInst(F&& f, bool run_on_debug_line_insts) {
   if (label_) {
     if (!label_->WhileEachInst(f, run_on_debug_line_insts)) return false;
   }
@@ -273,9 +281,9 @@ inline bool BasicBlock::WhileEachInst(
   return true;
 }
 
-inline bool BasicBlock::WhileEachInst(
-    const std::function<bool(const Instruction*)>& f,
-    bool run_on_debug_line_insts) const {
+template <typename F>
+inline bool BasicBlock::WhileEachInst(F&& f,
+                                      bool run_on_debug_line_insts) const {
   if (label_) {
     if (!static_cast<const Instruction*>(label_.get())
              ->WhileEachInst(f, run_on_debug_line_insts))
@@ -289,8 +297,8 @@ inline bool BasicBlock::WhileEachInst(
   return true;
 }
 
-inline void BasicBlock::ForEachInst(const std::function<void(Instruction*)>& f,
-                                    bool run_on_debug_line_insts) {
+template <typename F>
+inline void BasicBlock::ForEachInst(F&& f, bool run_on_debug_line_insts) {
   WhileEachInst(
       [&f](Instruction* inst) {
         f(inst);
@@ -299,9 +307,9 @@ inline void BasicBlock::ForEachInst(const std::function<void(Instruction*)>& f,
       run_on_debug_line_insts);
 }
 
-inline void BasicBlock::ForEachInst(
-    const std::function<void(const Instruction*)>& f,
-    bool run_on_debug_line_insts) const {
+template <typename F>
+inline void BasicBlock::ForEachInst(F&& f,
+                                    bool run_on_debug_line_insts) const {
   WhileEachInst(
       [&f](const Instruction* inst) {
         f(inst);
@@ -310,8 +318,8 @@ inline void BasicBlock::ForEachInst(
       run_on_debug_line_insts);
 }
 
-inline bool BasicBlock::WhileEachPhiInst(
-    const std::function<bool(Instruction*)>& f, bool run_on_debug_line_insts) {
+template <typename F>
+inline bool BasicBlock::WhileEachPhiInst(F&& f, bool run_on_debug_line_insts) {
   if (insts_.empty()) {
     return true;
   }
@@ -326,14 +334,43 @@ inline bool BasicBlock::WhileEachPhiInst(
   return true;
 }
 
-inline void BasicBlock::ForEachPhiInst(
-    const std::function<void(Instruction*)>& f, bool run_on_debug_line_insts) {
+template <typename F>
+inline void BasicBlock::ForEachPhiInst(F&& f, bool run_on_debug_line_insts) {
   WhileEachPhiInst(
       [&f](Instruction* inst) {
         f(inst);
         return true;
       },
       run_on_debug_line_insts);
+}
+
+template <typename F>
+inline bool BasicBlock::WhileEachSuccessorLabel(F&& f) const {
+  const auto br = &insts_.back();
+  switch (br->opcode()) {
+    case spv::Op::OpBranch:
+      return f(br->GetOperand(0).words[0]);
+    case spv::Op::OpBranchConditional:
+    case spv::Op::OpSwitch: {
+      bool is_first = true;
+      return br->WhileEachInId([&is_first, &f](const uint32_t* idp) {
+        if (!is_first) return static_cast<bool>(f(*idp));
+        is_first = false;
+        return true;
+      });
+    }
+    default:
+      return true;
+  }
+}
+
+template <typename F,
+          std::enable_if_t<std::is_invocable<F&, uint32_t>::value>*>
+inline void BasicBlock::ForEachSuccessorLabel(F&& f) const {
+  WhileEachSuccessorLabel([&f](const uint32_t l) {
+    f(l);
+    return true;
+  });
 }
 
 }  // namespace opt

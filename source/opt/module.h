@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -269,20 +270,20 @@ class Module {
   inline const std::vector<std::unique_ptr<Graph>>& graphs() const;
 
   // Invokes function |f| on all instructions in this module, and optionally on
-  // the debug line instructions that precede them.
-  void ForEachInst(const std::function<void(Instruction*)>& f,
-                   bool run_on_debug_line_insts = false);
-  void ForEachInst(const std::function<void(const Instruction*)>& f,
-                   bool run_on_debug_line_insts = false) const;
+  // the debug line instructions that precede them. |f| is any callable.
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false) const;
 
   // Invokes function |f| on all instructions in this module, and optionally on
   // the debug line instructions that precede them.  Terminates early if |f|
   // returns false.  Returns true if all invocations of |f| returned true;
   // otherwise returns false.
-  bool WhileEachInst(const std::function<bool(Instruction*)>& f,
-                     bool run_on_debug_line_insts = false);
-  bool WhileEachInst(const std::function<bool(const Instruction*)>& f,
-                     bool run_on_debug_line_insts = false) const;
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false) const;
 
   // Pushes the binary segments for this module into the back of *`binary`.
   // If `skip_nop` is true, OpNop instructions will not be added to binary.
@@ -323,9 +324,8 @@ class Module {
  private:
   // Helper template for WhileEachInst to share traversal logic between const
   // and non-const versions.
-  template <typename ModuleT, typename InstT>
-  static bool WhileEachInstImpl(ModuleT* module,
-                                const std::function<bool(InstT*)>& f,
+  template <typename ModuleT, typename InstT, typename F>
+  static bool WhileEachInstImpl(ModuleT* module, F& f,
                                 bool run_on_debug_line_insts);
 
   ModuleHeader header_;  // Module header
@@ -608,6 +608,101 @@ inline Module::const_iterator Module::cbegin() const {
 
 inline Module::const_iterator Module::cend() const {
   return const_iterator(&functions_, functions_.cend());
+}
+
+template <typename F>
+inline void Module::ForEachInst(F&& f, bool run_on_debug_line_insts) {
+  WhileEachInst(
+      [&f](Instruction* inst) {
+        f(inst);
+        return true;
+      },
+      run_on_debug_line_insts);
+}
+
+template <typename F>
+inline void Module::ForEachInst(F&& f, bool run_on_debug_line_insts) const {
+  WhileEachInst(
+      [&f](const Instruction* inst) {
+        f(inst);
+        return true;
+      },
+      run_on_debug_line_insts);
+}
+
+template <typename ModuleT, typename InstT, typename F>
+bool Module::WhileEachInstImpl(ModuleT* module, F& f,
+                               bool run_on_debug_line_insts) {
+  static_assert(std::is_const<ModuleT>::value == std::is_const<InstT>::value,
+                "ModuleT and InstT must both be const or both be non-const");
+  using FuncT = typename std::conditional<std::is_const<InstT>::value,
+                                          const Function, Function>::type;
+  using GraphT = typename std::conditional<std::is_const<InstT>::value,
+                                           const Graph, Graph>::type;
+
+#define SPVTOOLS_MODULE_DELEGATE(list)                   \
+  if (!list.WhileEachInst(f, run_on_debug_line_insts)) { \
+    return false;                                        \
+  }
+  SPVTOOLS_MODULE_DELEGATE(module->capabilities_);
+  SPVTOOLS_MODULE_DELEGATE(module->extensions_);
+  SPVTOOLS_MODULE_DELEGATE(module->ext_inst_imports_);
+  if (module->memory_model_) {
+    if (!static_cast<InstT*>(module->memory_model_.get())
+             ->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+  if (module->sampled_image_address_mode_) {
+    if (!static_cast<InstT*>(module->sampled_image_address_mode_.get())
+             ->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+  SPVTOOLS_MODULE_DELEGATE(module->entry_points_);
+  SPVTOOLS_MODULE_DELEGATE(module->execution_modes_);
+  SPVTOOLS_MODULE_DELEGATE(module->debugs1_);
+  SPVTOOLS_MODULE_DELEGATE(module->debugs2_);
+  SPVTOOLS_MODULE_DELEGATE(module->debugs3_);
+  SPVTOOLS_MODULE_DELEGATE(module->annotations_);
+  SPVTOOLS_MODULE_DELEGATE(module->types_values_);
+  SPVTOOLS_MODULE_DELEGATE(module->ext_inst_debuginfo_);
+  for (auto& i : module->functions_) {
+    if (!static_cast<FuncT*>(i.get())->WhileEachInst(
+            f, run_on_debug_line_insts,
+            /* run_on_non_semantic_insts = */ true)) {
+      return false;
+    }
+  }
+  SPVTOOLS_MODULE_DELEGATE(module->graph_entry_points_);
+  for (auto& g : module->graphs_) {
+    if (!static_cast<GraphT*>(g.get())->WhileEachInst(
+            f, run_on_debug_line_insts,
+            /* run_on_non_semantic_insts = */ true)) {
+      return false;
+    }
+  }
+  if (run_on_debug_line_insts) {
+    for (auto& i : module->trailing_dbg_line_info_) {
+      if (!static_cast<InstT*>(&i)->WhileEachInst(f, run_on_debug_line_insts)) {
+        return false;
+      }
+    }
+  }
+#undef SPVTOOLS_MODULE_DELEGATE
+  return true;
+}
+
+template <typename F>
+inline bool Module::WhileEachInst(F&& f, bool run_on_debug_line_insts) {
+  return WhileEachInstImpl<Module, Instruction, F>(this, f,
+                                                   run_on_debug_line_insts);
+}
+
+template <typename F>
+inline bool Module::WhileEachInst(F&& f, bool run_on_debug_line_insts) const {
+  return WhileEachInstImpl<const Module, const Instruction, F>(
+      this, f, run_on_debug_line_insts);
 }
 
 }  // namespace opt

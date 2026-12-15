@@ -68,6 +68,7 @@ set(SPIRV_TOOLS_OPT_SOURCES
   inline_opaque_pass.h
   inline_pass.h
   instruction.h
+  instruction_map.h
   instruction_list.h
   interface_var_sroa.h
   invocation_interlock_placement_pass.h

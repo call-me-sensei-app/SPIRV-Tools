@@ -39,6 +39,7 @@ class LocalSingleBlockLoadStoreElimPass : public MemPass {
   LocalSingleBlockLoadStoreElimPass();
 
   const char* name() const override { return "eliminate-local-single-block"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 
   IRContext::Analysis GetPreservedAnalyses() override {

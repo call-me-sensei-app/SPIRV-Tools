@@ -543,6 +543,7 @@ static_library("spvtools_opt") {
     "source/opt/inline_pass.h",
     "source/opt/instruction.cpp",
     "source/opt/instruction.h",
+    "source/opt/instruction_map.h",
     "source/opt/instruction_list.cpp",
     "source/opt/instruction_list.h",
     "source/opt/interface_var_sroa.cpp",

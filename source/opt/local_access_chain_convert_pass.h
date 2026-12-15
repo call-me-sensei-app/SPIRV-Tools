@@ -41,6 +41,7 @@ class LocalAccessChainConvertPass : public MemPass {
   LocalAccessChainConvertPass();
 
   const char* name() const override { return "convert-local-access-chains"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 
   IRContext::Analysis GetPreservedAnalyses() override {

@@ -55,6 +55,8 @@ class ScalarReplacementPass : public MemPass {
   }
 
   const char* name() const override { return name_; }
+  // The limit is part of the name.
+  int RerunKey() const override { return 0; }
 
   // Attempts to scalarize all appropriate function scope variables. Returns
   // SuccessWithChange if any change is made.

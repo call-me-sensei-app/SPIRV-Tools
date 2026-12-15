@@ -14,8 +14,11 @@
 
 #include "source/opt/pass_manager.h"
 
+#include <cstdint>
 #include <iostream>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "source/opt/ir_context.h"
@@ -51,13 +54,43 @@ Pass::Status PassManager::Run(IRContext* context) {
     }
   };
 
+  // Counts the passes that have changed the module so far, and records for
+  // each rerunnable pass configuration the count at which it last ran without
+  // changing anything. A configuration whose record equals the current count
+  // has nothing left to do.
+  //
+  // A pass that took ids counts as having changed the module whatever it
+  // reports: it may have left instructions behind (an abandoned fold does),
+  // and skipping a later pass on the strength of it would both keep those
+  // instructions and shift the ids handed out afterwards.
+  uint32_t change_count = 0;
+  std::map<std::pair<std::string, int>, uint32_t> unchanged_at;
+
   SPIRV_TIMER_DESCRIPTION(time_report_stream_, /* measure_mem_usage = */ true);
   for (auto& pass : passes_) {
     print_disassembly("; IR before pass ", pass.get());
     SPIRV_TIMER_SCOPED(time_report_stream_, (pass ? pass->name() : ""), true);
+    const int rerun_key = pass->RerunKey();
+    uint32_t* last_unchanged = nullptr;
+    if (rerun_key >= 0) {
+      auto inserted = unchanged_at.emplace(
+          std::make_pair(std::string(pass->name()), rerun_key), UINT32_MAX);
+      last_unchanged = &inserted.first->second;
+      if (*last_unchanged == change_count) {
+        pass.reset(nullptr);
+        continue;
+      }
+    }
+    const uint32_t id_bound = context->module()->IdBound();
     const auto one_status = pass->Run(context);
     if (one_status == Pass::Status::Failure) return one_status;
     if (one_status == Pass::Status::SuccessWithChange) status = one_status;
+    if (one_status == Pass::Status::SuccessWithChange ||
+        context->module()->IdBound() != id_bound) {
+      ++change_count;
+    } else if (last_unchanged != nullptr) {
+      *last_unchanged = change_count;
+    }
 
     if (validate_after_all_) {
       spvtools::SpirvTools tools(target_env_);

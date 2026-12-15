@@ -32,6 +32,7 @@ namespace opt {
 class RedundancyEliminationPass : public LocalRedundancyEliminationPass {
  public:
   const char* name() const override { return "redundancy-elimination"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 
  protected:

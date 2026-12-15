@@ -251,6 +251,9 @@ class Instruction : public utils::IntrusiveNodeBase<Instruction> {
     assert(unique_id_ != 0);
     return unique_id_;
   }
+  // Same as |unique_id|, for instructions that may not have been given one:
+  // returns 0 for those.
+  uint32_t unique_id_or_zero() const { return unique_id_; }
   // Returns the vector of line-related debug instructions attached to this
   // instruction and the caller can directly modify them.
   std::vector<Instruction>& dbg_line_insts() { return dbg_line_insts_; }
@@ -299,7 +302,7 @@ class Instruction : public utils::IntrusiveNodeBase<Instruction> {
   // Gets the |index|-th logical operand as a single SPIR-V word. This method is
   // not expected to be used with logical operands consisting of multiple SPIR-V
   // words.
-  uint32_t GetSingleWordOperand(uint32_t index) const;
+  inline uint32_t GetSingleWordOperand(uint32_t index) const;
   // Sets the |index|-th in-operand's data to the given |data|.
   inline void SetInOperand(uint32_t index, Operand::OperandData&& data);
   // Sets the |index|-th operand's data to the given |data|.
@@ -373,49 +376,59 @@ class Instruction : public utils::IntrusiveNodeBase<Instruction> {
   // line-related debug instructions.
   inline void ToNop();
 
+  // The functions below take any callable |f|. They are templates so that the
+  // call can be inlined into the traversal.
+
   // Runs the given function |f| on this instruction and optionally on the
   // preceding debug line instructions.  The function will always be run
   // if this is itself a debug line instruction.
-  inline void ForEachInst(const std::function<void(Instruction*)>& f,
-                          bool run_on_debug_line_insts = false);
-  inline void ForEachInst(const std::function<void(const Instruction*)>& f,
-                          bool run_on_debug_line_insts = false) const;
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false) const;
 
   // Runs the given function |f| on this instruction and optionally on the
   // preceding debug line instructions.  The function will always be run
   // if this is itself a debug line instruction. If |f| returns false,
   // iteration is terminated and this function returns false.
-  inline bool WhileEachInst(const std::function<bool(Instruction*)>& f,
-                            bool run_on_debug_line_insts = false);
-  inline bool WhileEachInst(const std::function<bool(const Instruction*)>& f,
-                            bool run_on_debug_line_insts = false) const;
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false);
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false) const;
 
   // Runs the given function |f| on all operand ids.
   //
   // |f| should not transform an ID into 0, as 0 is an invalid ID.
-  inline void ForEachId(const std::function<void(uint32_t*)>& f);
-  inline void ForEachId(const std::function<void(const uint32_t*)>& f) const;
+  template <typename F>
+  inline void ForEachId(F&& f);
+  template <typename F>
+  inline void ForEachId(F&& f) const;
 
   // Runs the given function |f| on all "in" operand ids.
-  inline void ForEachInId(const std::function<void(uint32_t*)>& f);
-  inline void ForEachInId(const std::function<void(const uint32_t*)>& f) const;
+  template <typename F>
+  inline void ForEachInId(F&& f);
+  template <typename F>
+  inline void ForEachInId(F&& f) const;
 
   // Runs the given function |f| on all "in" operand ids. If |f| returns false,
   // iteration is terminated and this function returns false.
-  inline bool WhileEachInId(const std::function<bool(uint32_t*)>& f);
-  inline bool WhileEachInId(
-      const std::function<bool(const uint32_t*)>& f) const;
+  template <typename F>
+  inline bool WhileEachInId(F&& f);
+  template <typename F>
+  inline bool WhileEachInId(F&& f) const;
 
   // Runs the given function |f| on all "in" operands.
-  inline void ForEachInOperand(const std::function<void(uint32_t*)>& f);
-  inline void ForEachInOperand(
-      const std::function<void(const uint32_t*)>& f) const;
+  template <typename F>
+  inline void ForEachInOperand(F&& f);
+  template <typename F>
+  inline void ForEachInOperand(F&& f) const;
 
   // Runs the given function |f| on all "in" operands. If |f| returns false,
   // iteration is terminated and this function return false.
-  inline bool WhileEachInOperand(const std::function<bool(uint32_t*)>& f);
-  inline bool WhileEachInOperand(
-      const std::function<bool(const uint32_t*)>& f) const;
+  template <typename F>
+  inline bool WhileEachInOperand(F&& f);
+  template <typename F>
+  inline bool WhileEachInOperand(F&& f) const;
 
   // Returns true if it's an OpBranchConditional instruction
   // with branch weights.
@@ -770,8 +783,14 @@ inline void Instruction::ToNop() {
   operands_.clear();
 }
 
-inline bool Instruction::WhileEachInst(
-    const std::function<bool(Instruction*)>& f, bool run_on_debug_line_insts) {
+inline uint32_t Instruction::GetSingleWordOperand(uint32_t index) const {
+  const auto& words = GetOperand(index).words;
+  assert(words.size() == 1 && "expected the operand only taking one word");
+  return words.front();
+}
+
+template <typename F>
+inline bool Instruction::WhileEachInst(F&& f, bool run_on_debug_line_insts) {
   if (run_on_debug_line_insts) {
     for (auto& dbg_line : dbg_line_insts_) {
       if (!f(&dbg_line)) return false;
@@ -780,9 +799,9 @@ inline bool Instruction::WhileEachInst(
   return f(this);
 }
 
-inline bool Instruction::WhileEachInst(
-    const std::function<bool(const Instruction*)>& f,
-    bool run_on_debug_line_insts) const {
+template <typename F>
+inline bool Instruction::WhileEachInst(F&& f,
+                                       bool run_on_debug_line_insts) const {
   if (run_on_debug_line_insts) {
     for (auto& dbg_line : dbg_line_insts_) {
       if (!f(&dbg_line)) return false;
@@ -791,8 +810,8 @@ inline bool Instruction::WhileEachInst(
   return f(this);
 }
 
-inline void Instruction::ForEachInst(const std::function<void(Instruction*)>& f,
-                                     bool run_on_debug_line_insts) {
+template <typename F>
+inline void Instruction::ForEachInst(F&& f, bool run_on_debug_line_insts) {
   WhileEachInst(
       [&f](Instruction* inst) {
         f(inst);
@@ -801,9 +820,9 @@ inline void Instruction::ForEachInst(const std::function<void(Instruction*)>& f,
       run_on_debug_line_insts);
 }
 
-inline void Instruction::ForEachInst(
-    const std::function<void(const Instruction*)>& f,
-    bool run_on_debug_line_insts) const {
+template <typename F>
+inline void Instruction::ForEachInst(F&& f,
+                                     bool run_on_debug_line_insts) const {
   WhileEachInst(
       [&f](const Instruction* inst) {
         f(inst);
@@ -812,19 +831,20 @@ inline void Instruction::ForEachInst(
       run_on_debug_line_insts);
 }
 
-inline void Instruction::ForEachId(const std::function<void(uint32_t*)>& f) {
+template <typename F>
+inline void Instruction::ForEachId(F&& f) {
   for (auto& operand : operands_)
     if (spvIsIdType(operand.type)) f(&operand.words[0]);
 }
 
-inline void Instruction::ForEachId(
-    const std::function<void(const uint32_t*)>& f) const {
+template <typename F>
+inline void Instruction::ForEachId(F&& f) const {
   for (const auto& operand : operands_)
     if (spvIsIdType(operand.type)) f(&operand.words[0]);
 }
 
-inline bool Instruction::WhileEachInId(
-    const std::function<bool(uint32_t*)>& f) {
+template <typename F>
+inline bool Instruction::WhileEachInId(F&& f) {
   for (auto& operand : operands_) {
     if (spvIsInIdType(operand.type) && !f(&operand.words[0])) {
       return false;
@@ -833,8 +853,8 @@ inline bool Instruction::WhileEachInId(
   return true;
 }
 
-inline bool Instruction::WhileEachInId(
-    const std::function<bool(const uint32_t*)>& f) const {
+template <typename F>
+inline bool Instruction::WhileEachInId(F&& f) const {
   for (const auto& operand : operands_) {
     if (spvIsInIdType(operand.type) && !f(&operand.words[0])) {
       return false;
@@ -843,23 +863,24 @@ inline bool Instruction::WhileEachInId(
   return true;
 }
 
-inline void Instruction::ForEachInId(const std::function<void(uint32_t*)>& f) {
+template <typename F>
+inline void Instruction::ForEachInId(F&& f) {
   WhileEachInId([&f](uint32_t* id) {
     f(id);
     return true;
   });
 }
 
-inline void Instruction::ForEachInId(
-    const std::function<void(const uint32_t*)>& f) const {
+template <typename F>
+inline void Instruction::ForEachInId(F&& f) const {
   WhileEachInId([&f](const uint32_t* id) {
     f(id);
     return true;
   });
 }
 
-inline bool Instruction::WhileEachInOperand(
-    const std::function<bool(uint32_t*)>& f) {
+template <typename F>
+inline bool Instruction::WhileEachInOperand(F&& f) {
   for (auto& operand : operands_) {
     switch (operand.type) {
       case SPV_OPERAND_TYPE_RESULT_ID:
@@ -873,8 +894,8 @@ inline bool Instruction::WhileEachInOperand(
   return true;
 }
 
-inline bool Instruction::WhileEachInOperand(
-    const std::function<bool(const uint32_t*)>& f) const {
+template <typename F>
+inline bool Instruction::WhileEachInOperand(F&& f) const {
   for (const auto& operand : operands_) {
     switch (operand.type) {
       case SPV_OPERAND_TYPE_RESULT_ID:
@@ -888,16 +909,16 @@ inline bool Instruction::WhileEachInOperand(
   return true;
 }
 
-inline void Instruction::ForEachInOperand(
-    const std::function<void(uint32_t*)>& f) {
+template <typename F>
+inline void Instruction::ForEachInOperand(F&& f) {
   WhileEachInOperand([&f](uint32_t* operand) {
     f(operand);
     return true;
   });
 }
 
-inline void Instruction::ForEachInOperand(
-    const std::function<void(const uint32_t*)>& f) const {
+template <typename F>
+inline void Instruction::ForEachInOperand(F&& f) const {
   WhileEachInOperand([&f](const uint32_t* operand) {
     f(operand);
     return true;

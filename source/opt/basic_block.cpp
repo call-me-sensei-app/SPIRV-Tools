@@ -111,34 +111,6 @@ void BasicBlock::KillAllInsts(bool killLabel) {
 }
 
 void BasicBlock::ForEachSuccessorLabel(
-    const std::function<void(const uint32_t)>& f) const {
-  WhileEachSuccessorLabel([f](const uint32_t l) {
-    f(l);
-    return true;
-  });
-}
-
-bool BasicBlock::WhileEachSuccessorLabel(
-    const std::function<bool(const uint32_t)>& f) const {
-  const auto br = &insts_.back();
-  switch (br->opcode()) {
-    case spv::Op::OpBranch:
-      return f(br->GetOperand(0).words[0]);
-    case spv::Op::OpBranchConditional:
-    case spv::Op::OpSwitch: {
-      bool is_first = true;
-      return br->WhileEachInId([&is_first, &f](const uint32_t* idp) {
-        if (!is_first) return f(*idp);
-        is_first = false;
-        return true;
-      });
-    }
-    default:
-      return true;
-  }
-}
-
-void BasicBlock::ForEachSuccessorLabel(
     const std::function<void(uint32_t*)>& f) {
   auto br = &insts_.back();
   switch (br->opcode()) {

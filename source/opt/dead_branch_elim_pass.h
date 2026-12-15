@@ -41,6 +41,7 @@ class DeadBranchElimPass : public MemPass {
   DeadBranchElimPass() = default;
 
   const char* name() const override { return "eliminate-dead-branches"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 
   IRContext::Analysis GetPreservedAnalyses() override {

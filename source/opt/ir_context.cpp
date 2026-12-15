@@ -105,7 +105,7 @@ void IRContext::BuildLivenessManager() {
 }
 
 void IRContext::BuildInstrToBlockMapping() {
-  instr_to_block_.clear();
+  instr_to_block_.Clear();
   for (auto& fn : *module_) {
     for (auto& block : fn) {
       block.ForEachInst([this, &block](Instruction* inst) {
@@ -292,7 +292,7 @@ void IRContext::InvalidateAnalyses(IRContext::Analysis analyses_to_invalidate) {
     def_use_mgr_.reset(nullptr);
   }
   if (analyses_to_invalidate & kAnalysisInstrToBlockMapping) {
-    instr_to_block_.clear();
+    instr_to_block_.Clear();
   }
   if (analyses_to_invalidate & kAnalysisDecorations) {
     decoration_mgr_.reset(nullptr);
@@ -368,7 +368,7 @@ Instruction* IRContext::KillInst(Instruction* inst) {
     for (auto& l_inst : inst->dbg_line_insts()) def_use_mgr->ClearInst(&l_inst);
   }
   if (AreAnalysesValid(kAnalysisInstrToBlockMapping)) {
-    instr_to_block_.erase(inst);
+    instr_to_block_.Erase(inst);
   }
   if (AreAnalysesValid(kAnalysisDecorations)) {
     if (inst->IsDecoration()) {

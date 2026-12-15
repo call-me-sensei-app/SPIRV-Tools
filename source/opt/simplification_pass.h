@@ -26,6 +26,7 @@ namespace opt {
 class SimplificationPass : public Pass {
  public:
   const char* name() const override { return "simplify-instructions"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 
   IRContext::Analysis GetPreservedAnalyses() override {

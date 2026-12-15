@@ -110,6 +110,12 @@ class Pass {
     return IRContext::kAnalysisNone;
   }
 
+  // Identifies how this instance was constructed, for passes whose effect is
+  // determined by that and by the module alone; negative for other passes.
+  // The pass manager does not rerun such a pass on a module that an instance
+  // with the same name and the same value has already left unchanged.
+  virtual int RerunKey() const { return -1; }
+
   // Return type id for |ptrInst|'s pointee
   uint32_t GetPointeeTypeId(const Instruction* ptrInst) const;
 

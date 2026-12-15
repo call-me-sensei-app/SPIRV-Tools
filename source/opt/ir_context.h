@@ -33,6 +33,7 @@
 #include "source/opt/def_use_manager.h"
 #include "source/opt/dominator_analysis.h"
 #include "source/opt/feature_manager.h"
+#include "source/opt/instruction_map.h"
 #include "source/opt/liveness.h"
 #include "source/opt/loop_descriptor.h"
 #include "source/opt/module.h"
@@ -282,8 +283,8 @@ class IRContext {
     if (!AreAnalysesValid(kAnalysisInstrToBlockMapping)) {
       BuildInstrToBlockMapping();
     }
-    auto entry = instr_to_block_.find(instr);
-    return (entry != instr_to_block_.end()) ? entry->second : nullptr;
+    BasicBlock** entry = instr_to_block_.Find(instr);
+    return (entry != nullptr) ? *entry : nullptr;
   }
 
   // Returns the basic block for |id|. Re-builds the instruction block map, if
@@ -772,7 +773,7 @@ class IRContext {
   //
   // NOTE: Do not traverse this map. Ever. Use the function and basic block
   // iterators to traverse instructions.
-  std::unordered_map<Instruction*, BasicBlock*> instr_to_block_;
+  InstructionMap<BasicBlock*> instr_to_block_;
 
   // A map from ids to the function they define. This mapping is
   // built on-demand when GetFunction() is called.

@@ -37,6 +37,15 @@ function(add_spvtools_tool)
 
   if (SPIRV_TOOLS_USE_MIMALLOC)
     target_link_libraries(${ARG_TARGET} PRIVATE mimalloc-static)
+  elseif (APPLE AND "${SPIRV_USE_SANITIZER}" STREQUAL "")
+    # The tools bring their own allocator on Apple platforms, see
+    # util/tool_allocator.cpp.  Exporting nothing but main keeps its operator
+    # new/delete private to the executable, and leaves dyld no weak
+    # definitions to coalesce at launch.
+    target_sources(${ARG_TARGET} PRIVATE
+      ${spirv-tools_SOURCE_DIR}/tools/util/tool_allocator.cpp)
+    target_link_options(${ARG_TARGET} PRIVATE
+      "LINKER:-exported_symbol,_main" "LINKER:-dead_strip")
   endif()
 
   spvtools_default_compile_options(${ARG_TARGET})

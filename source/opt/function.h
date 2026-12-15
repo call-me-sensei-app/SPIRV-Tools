@@ -151,23 +151,23 @@ class Function {
 
   // Runs the given function |f| on instructions in this function, in order,
   // and optionally on debug line instructions that might precede them and
-  // non-semantic instructions that succceed the function.
-  void ForEachInst(const std::function<void(Instruction*)>& f,
-                   bool run_on_debug_line_insts = false,
-                   bool run_on_non_semantic_insts = false);
-  void ForEachInst(const std::function<void(const Instruction*)>& f,
-                   bool run_on_debug_line_insts = false,
-                   bool run_on_non_semantic_insts = false) const;
+  // non-semantic instructions that succceed the function. |f| is any callable.
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false,
+                          bool run_on_non_semantic_insts = false);
+  template <typename F>
+  inline void ForEachInst(F&& f, bool run_on_debug_line_insts = false,
+                          bool run_on_non_semantic_insts = false) const;
   // Runs the given function |f| on instructions in this function, in order,
   // and optionally on debug line instructions that might precede them and
   // non-semantic instructions that succeed the function.  If |f| returns
   // false, iteration is terminated and this function returns false.
-  bool WhileEachInst(const std::function<bool(Instruction*)>& f,
-                     bool run_on_debug_line_insts = false,
-                     bool run_on_non_semantic_insts = false);
-  bool WhileEachInst(const std::function<bool(const Instruction*)>& f,
-                     bool run_on_debug_line_insts = false,
-                     bool run_on_non_semantic_insts = false) const;
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false,
+                            bool run_on_non_semantic_insts = false);
+  template <typename F>
+  inline bool WhileEachInst(F&& f, bool run_on_debug_line_insts = false,
+                            bool run_on_non_semantic_insts = false) const;
 
   // Runs the given function |f| on each parameter instruction in this function,
   // in order, and optionally on debug line instructions that might precede
@@ -340,6 +340,124 @@ bool Function::ContainsAllBlocksInTheFunction(It begin, It end) {
   for (auto& bb : blocks_) {
     if (range.count(bb.get()) == 0) return false;
   }
+  return true;
+}
+
+template <typename F>
+inline void Function::ForEachInst(F&& f, bool run_on_debug_line_insts,
+                                  bool run_on_non_semantic_insts) {
+  WhileEachInst(
+      [&f](Instruction* inst) {
+        f(inst);
+        return true;
+      },
+      run_on_debug_line_insts, run_on_non_semantic_insts);
+}
+
+template <typename F>
+inline void Function::ForEachInst(F&& f, bool run_on_debug_line_insts,
+                                  bool run_on_non_semantic_insts) const {
+  WhileEachInst(
+      [&f](const Instruction* inst) {
+        f(inst);
+        return true;
+      },
+      run_on_debug_line_insts, run_on_non_semantic_insts);
+}
+
+template <typename F>
+inline bool Function::WhileEachInst(F&& f, bool run_on_debug_line_insts,
+                                    bool run_on_non_semantic_insts) {
+  if (def_inst_) {
+    if (!def_inst_->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  for (auto& param : params_) {
+    if (!param->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  if (!debug_insts_in_header_.empty()) {
+    Instruction* di = &debug_insts_in_header_.front();
+    while (di != nullptr) {
+      Instruction* next_instruction = di->NextNode();
+      if (!di->WhileEachInst(f, run_on_debug_line_insts)) return false;
+      di = next_instruction;
+    }
+  }
+
+  for (auto& bb : blocks_) {
+    if (!bb->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  if (end_inst_) {
+    if (!end_inst_->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  if (run_on_non_semantic_insts) {
+    for (auto& non_semantic : non_semantic_) {
+      if (!non_semantic->WhileEachInst(f, run_on_debug_line_insts)) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+template <typename F>
+inline bool Function::WhileEachInst(F&& f, bool run_on_debug_line_insts,
+                                    bool run_on_non_semantic_insts) const {
+  if (def_inst_) {
+    if (!static_cast<const Instruction*>(def_inst_.get())
+             ->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  for (const auto& param : params_) {
+    if (!static_cast<const Instruction*>(param.get())
+             ->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  for (const auto& di : debug_insts_in_header_) {
+    if (!static_cast<const Instruction*>(&di)->WhileEachInst(
+            f, run_on_debug_line_insts))
+      return false;
+  }
+
+  for (const auto& bb : blocks_) {
+    if (!static_cast<const BasicBlock*>(bb.get())->WhileEachInst(
+            f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  if (end_inst_) {
+    if (!static_cast<const Instruction*>(end_inst_.get())
+             ->WhileEachInst(f, run_on_debug_line_insts)) {
+      return false;
+    }
+  }
+
+  if (run_on_non_semantic_insts) {
+    for (auto& non_semantic : non_semantic_) {
+      if (!static_cast<const Instruction*>(non_semantic.get())
+               ->WhileEachInst(f, run_on_debug_line_insts)) {
+        return false;
+      }
+    }
+  }
+
   return true;
 }
 

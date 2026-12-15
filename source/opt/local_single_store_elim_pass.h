@@ -42,6 +42,7 @@ class LocalSingleStoreElimPass : public Pass {
   LocalSingleStoreElimPass();
 
   const char* name() const override { return "eliminate-local-single-store"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 
   IRContext::Analysis GetPreservedAnalyses() override {

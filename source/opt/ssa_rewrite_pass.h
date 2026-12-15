@@ -297,6 +297,7 @@ class SSARewritePass : public MemPass {
   SSARewritePass() = default;
 
   const char* name() const override { return "ssa-rewrite"; }
+  int RerunKey() const override { return 0; }
   Status Process() override;
 };
 

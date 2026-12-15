@@ -484,34 +484,6 @@ spv_operand_pattern_t spvAlternatePatternFollowingImmediate(
   return {SPV_OPERAND_TYPE_OPTIONAL_CIV};
 }
 
-bool spvIsIdType(spv_operand_type_t type) {
-  switch (type) {
-    case SPV_OPERAND_TYPE_ID:
-    case SPV_OPERAND_TYPE_TYPE_ID:
-    case SPV_OPERAND_TYPE_RESULT_ID:
-    case SPV_OPERAND_TYPE_MEMORY_SEMANTICS_ID:
-    case SPV_OPERAND_TYPE_SCOPE_ID:
-      return true;
-    default:
-      return false;
-  }
-}
-
-bool spvIsInIdType(spv_operand_type_t type) {
-  if (!spvIsIdType(type)) {
-    // If it is not an ID it cannot be an input ID.
-    return false;
-  }
-  switch (type) {
-    // Deny non-input IDs.
-    case SPV_OPERAND_TYPE_TYPE_ID:
-    case SPV_OPERAND_TYPE_RESULT_ID:
-      return false;
-    default:
-      return true;
-  }
-}
-
 std::function<bool(unsigned)> spvOperandCanBeForwardDeclaredFunction(
     spv::Op opcode) {
   std::function<bool(unsigned index)> out;

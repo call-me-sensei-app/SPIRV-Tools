@@ -182,12 +182,6 @@ Instruction* Instruction::Clone(IRContext* c) const {
   return clone;
 }
 
-uint32_t Instruction::GetSingleWordOperand(uint32_t index) const {
-  const auto& words = GetOperand(index).words;
-  assert(words.size() == 1 && "expected the operand only taking one word");
-  return words.front();
-}
-
 uint32_t Instruction::NumInOperandWords() const {
   uint32_t size = 0;
   for (uint32_t i = TypeResultIdCount(); i < operands_.size(); ++i)
@@ -1197,8 +1191,12 @@ bool Instruction::IsNonSemanticInstruction() const {
 
   auto import_inst =
       context()->get_def_use_mgr()->GetDef(GetSingleWordInOperand(0));
-  std::string import_name = import_inst->GetInOperand(0).AsString();
-  return import_name.find("NonSemantic.") == 0;
+  // The name starts with "NonSemantic." exactly when its first three words
+  // are those twelve characters, packed first character in the low byte.
+  const auto& name = import_inst->GetInOperand(0).words;
+  return name.size() >= 3 && name[0] == 0x536E6F4Eu /* "NonS" */ &&
+         name[1] == 0x6E616D65u /* "eman" */ &&
+         name[2] == 0x2E636974u /* "tic." */;
 }
 
 void DebugScope::ToBinary(uint32_t type_id, uint32_t result_id,

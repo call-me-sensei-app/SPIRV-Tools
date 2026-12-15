@@ -50,6 +50,9 @@ class AggressiveDCEPass : public MemPass {
         remove_outputs_(remove_outputs) {}
 
   const char* name() const override { return "eliminate-dead-code-aggressive"; }
+  int RerunKey() const override {
+    return (preserve_interface_ ? 1 : 0) | (remove_outputs_ ? 2 : 0);
+  }
   Status Process() override;
 
   IRContext::Analysis GetPreservedAnalyses() override {
